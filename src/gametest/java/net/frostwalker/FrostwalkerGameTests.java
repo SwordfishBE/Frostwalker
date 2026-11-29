@@ -1,10 +1,15 @@
 package net.frostwalker;
 
+import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -22,6 +27,41 @@ public class FrostwalkerGameTests {
     private static final BlockPos WATER = new BlockPos(2, 1, 2);
 
     @GameTest
+    public void commandsAllowRegularPlayerAndRejectConsole(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        // Joining the test server also builds and sends the command tree for this player.
+        var player = h.makeMockServerPlayerInLevel();
+        try {
+            var commands = server.getCommands();
+            var playerSource = player.createCommandSourceStack().withPermission(PermissionSet.NO_PERMISSIONS);
+            commands.performPrefixedCommand(playerSource, "frostwalker off");
+            h.assertFalse(Frostwalker.isEnabled(player), "Non-operator player must be able to turn Frost Walker off");
+            commands.performPrefixedCommand(playerSource, "frostwalker on");
+            h.assertTrue(Frostwalker.isEnabled(player), "Non-operator player must be able to turn Frost Walker on");
+            commands.performPrefixedCommand(playerSource, "frostwalker toggle");
+            h.assertFalse(Frostwalker.isEnabled(player), "Non-operator player must be able to toggle Frost Walker");
+            commands.performPrefixedCommand(playerSource, "frostwalker");
+            h.assertTrue(Frostwalker.isEnabled(player), "The root command must also toggle Frost Walker");
+
+            var messages = new ArrayList<Component>();
+            var console = server.createCommandSourceStack().withSource(new CommandSource() {
+                @Override public void sendSystemMessage(Component message) { messages.add(message); }
+                @Override public boolean acceptsSuccess() { return true; }
+                @Override public boolean acceptsFailure() { return true; }
+                @Override public boolean shouldInformAdmins() { return false; }
+            });
+            commands.performPrefixedCommand(console, "frostwalker off");
+            var expectedError = CommandSourceStack.ERROR_NOT_PLAYER.create().getRawMessage().getString();
+            h.assertTrue(messages.stream().anyMatch(message -> message.getString().contains(expectedError)),
+                    "The server console must receive the player-only error");
+            h.assertTrue(Frostwalker.isEnabled(player), "A rejected console command must not modify player state");
+        } finally {
+            server.getPlayerList().remove(player);
+        }
+        h.succeed();
+    }
+
+    @GameTest
     public void loadsOnClientAndDedicatedServer(GameTestHelper h) {
         var metadata = net.fabricmc.loader.api.FabricLoader.getInstance()
                 .getModContainer("frostwalker").orElseThrow().getMetadata();
@@ -37,8 +77,8 @@ public class FrostwalkerGameTests {
         var dependency = net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("frostwalker")
                 .orElseThrow().getMetadata().getDepends().stream()
                 .filter(dep -> dep.getModId().equals("minecraft")).findFirst().orElseThrow();
-        for (String id : List.of("26.4-snapshot-6", "26.4-snapshot-7", "26.4-snapshot-10",
-                "26.4-pre-1", "26.4-rc-1", "26.4")) {
+        for (String id : List.of("26.4-snapshot-6", "26.4-snapshot-7", "26.4-snapshot-8", "26.4-snapshot-10",
+                "26.4-pre-1", "26.4-pre-2", "26.4-rc-1", "26.4")) {
             h.assertTrue(dependency.matches(normalizedVersion(id)), "Must accept " + id);
         }
         for (String id : List.of("26.3", "26.4-snapshot-1", "26.4-snapshot-5",
